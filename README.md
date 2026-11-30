@@ -1,5 +1,9 @@
 # ANALOGUE ROOM
 
+**[Windows x64용 Analogue Room 다운로드 (.exe)](https://github.com/diefrau/Analogue-Room/releases/download/v0.2.0/AnalogueRoom-Windows-x64.exe)**
+
+다운로드한 파일을 실행하면 됩니다. 설치 프로그램이나 DAW가 필요하지 않습니다. 비공개 저장소이므로 다운로드하려면 접근 권한이 있는 GitHub 계정으로 로그인해야 합니다.
+
 Windows x64에서 실행하는 모노포닉 신디사이저의 v0.2 개발 빌드입니다. C++20과 JUCE 8.0.8을 사용합니다. **AnalogueRoom.exe**를 실행하면 Windows 기본 출력 장치를 사용합니다.
 
 ## 연주
