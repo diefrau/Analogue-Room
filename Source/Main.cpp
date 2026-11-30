@@ -6,6 +6,7 @@
 #include "EffectRackPanel.h"
 #include "ModulationPanel.h"
 #include "ScopeCapture.h"
+#include "FactoryPresets.h"
 #include <atomic>
 #include <type_traits>
 
@@ -124,7 +125,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     Array<MidiDeviceInfo> ports;
     ComboBox midiMenu;
     TextButton refresh{"Scan MIDI"}, stop{"Panic"};
-    TextButton loadPreset{"Load preset"}, savePreset{"Save preset"};
+    TextButton presetMenu{"Presets"}, savePreset{"Save preset"};
     ToggleButton syncButton{"OSC 2 Sync"};
     TextButton modulationButton{"Modulation"};
     TextButton effectDetailsButton{"Details"};
@@ -249,8 +250,11 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     Result readPreset(const File& file) {
         if (!file.existsAsFile() || file.getSize()>64*1024)
             return Result::fail("The preset is missing or larger than 64 KB.");
+        return readPresetText(file.loadFileAsString());
+    }
+    Result readPresetText(const String& text) {
         var document;
-        if (JSON::parse(file.loadFileAsString(),document).failed() || !document.isObject())
+        if (JSON::parse(text,document).failed() || !document.isObject())
             return Result::fail("The file does not contain a valid preset object.");
         auto version=document.getProperty("schemaVersion",{});
         if (!version.isInt() || int(version)<1 || int(version)>presetSchemaVersion)
@@ -296,8 +300,13 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             values.push_back(value);
         }
 
-        auto updated=patch;
-        updated.oscillatorSync=int(version)>=3 && bool(syncSetting);
+        applyPreset(values,int(version)>=3 && bool(syncSetting),modulation,rack);
+        return Result::ok();
+    }
+    void applyPreset(const std::vector<double>& values, bool sync, const room::ModulationSettings& modulation,
+                     const room::EffectRack& rack) {
+        room::Patch updated;
+        updated.oscillatorSync=sync;
         updated.effectRack=rack;
         effectRackPanel.setSettings(rack);
         modulationPanel.setSettings(modulation);
@@ -310,11 +319,55 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         patch=updated;
         syncButton.setToggleState(patch.oscillatorSync,dontSendNotification);
         patches.push(patch);
-        return Result::ok();
+    }
+    void showPresetError(const String& title, const Result& result) {
+        AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,title,result.getErrorMessage(),
+            {},this,ModalCallbackFunction::create([safe=Component::SafePointer<Instrument>(this)](int) {
+                if (safe) safe->grabKeyboardFocusIfVisible();
+            }));
+    }
+    void showPresetMenu() {
+        releaseKeys();
+        constexpr int init=1, loadFile=2, firstFactory=3;
+        PopupMenu menu;
+        menu.addItem(init,"Init patch");
+        menu.addItem(loadFile,"Load from file...");
+        menu.addSeparator();
+        menu.addSectionHeader("Factory presets");
+        for (int i=0;i<FactoryPresets::namedResourceListSize;++i) {
+            const auto label=String::fromUTF8(FactoryPresets::originalFilenames[i]).upToLastOccurrenceOf(".",false,false);
+            menu.addItem(firstFactory+i,label);
+        }
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(presetMenu),
+            [safe=Component::SafePointer<Instrument>(this)](int choice) {
+                if (!safe) return;
+                if (choice==loadFile) {
+                    safe->choosePreset(false);
+                    return;
+                }
+                if (choice==init) {
+                    std::vector<double> defaults;
+                    defaults.reserve(safe->dials.size());
+                    for (const auto& dial : safe->dials)
+                        defaults.push_back(dial->knob.getDoubleClickReturnValue());
+                    safe->applyPreset(defaults,false,{},{});
+                } else if (isPositiveAndBelow(choice-firstFactory,FactoryPresets::namedResourceListSize)) {
+                    int size=0;
+                    const auto* data=FactoryPresets::getNamedResource(
+                        FactoryPresets::namedResourceList[choice-firstFactory],size);
+                    const auto result=data!=nullptr ? safe->readPresetText(String::fromUTF8(data,size))
+                                                    : Result::fail("Factory preset unavailable.");
+                    if (result.failed()) {
+                        safe->showPresetError("Load preset",result);
+                        return;
+                    }
+                }
+                safe->grabKeyboardFocusIfVisible();
+            });
     }
     void choosePreset(bool saving) {
         releaseKeys();
-        loadPreset.setEnabled(false);
+        presetMenu.setEnabled(false);
         savePreset.setEnabled(false);
         presetChooser=std::make_unique<FileChooser>(saving ? "Save preset" : "Load preset",
             saving ? presetDirectory.getChildFile("Analogue Room.json") : presetDirectory,"*.json");
@@ -323,18 +376,14 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             : FileBrowserComponent::openMode);
         presetChooser->launchAsync(flags,[safe=Component::SafePointer<Instrument>(this),saving](const FileChooser& chooser) {
             if (!safe) return;
-            safe->loadPreset.setEnabled(true);
+            safe->presetMenu.setEnabled(true);
             safe->savePreset.setEnabled(true);
             auto file=chooser.getResult();
             if (file!=File{}) {
                 safe->presetDirectory=file.getParentDirectory();
                 auto result=saving ? safe->writePreset(file) : safe->readPreset(file);
                 if (result.failed()) {
-                    AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
-                        saving ? "Save preset" : "Load preset",result.getErrorMessage(),{},safe.getComponent(),
-                        ModalCallbackFunction::create([safe](int) {
-                            if (safe) safe->grabKeyboardFocusIfVisible();
-                        }));
+                    safe->showPresetError(saving ? "Save preset" : "Load preset",result);
                     return;
                 }
             }
@@ -630,7 +679,7 @@ public:
         addDetail("delayFeedback","Delay feedback",0,0.85,&room::EffectsDetail::delayFeedback);
         addDetail("reverbDamping","Reverb damping",0,1,&room::EffectsDetail::reverbDamping);
         for(Component* c:std::initializer_list<Component*>{&midiMenu,&refresh,&stop,&status,
-                &audioSettings,&loadPreset,&savePreset,&syncButton,&modulationButton,
+                &audioSettings,&presetMenu,&savePreset,&syncButton,&modulationButton,
                 &effectDetailsButton,&effectRackButton}) addAndMakeVisible(*c);
         addChildComponent(effectRackPanel);
         effectRackPanel.onChange=[this](room::EffectRack settings) {
@@ -665,7 +714,7 @@ public:
             grabKeyboardFocusIfVisible();
         };
         audioSettings.onClick=[this]{showAudioSettings();};
-        loadPreset.onClick=[this]{choosePreset(false);};
+        presetMenu.onClick=[this]{showPresetMenu();};
         savePreset.onClick=[this]{choosePreset(true);};
         stop.onClick=[this]{ releaseKeys(); fromKeys.push({Event::panic,0,0}); grabKeyboardFocusIfVisible(); };
         midiMenu.onChange=[this]{selectMidi();};
@@ -713,7 +762,7 @@ public:
         audioSettings.setBounds(head.removeFromRight(74).reduced(2,8));
         status.setBounds(head.removeFromRight(155).reduced(2,8));
         bounds.removeFromBottom(44);
-        loadPreset.setBounds(getWidth()-325,getHeight()-42,84,28);
+        presetMenu.setBounds(getWidth()-325,getHeight()-42,84,28);
         savePreset.setBounds(getWidth()-235,getHeight()-42,84,28);
         auto upper=bounds.removeFromTop(bounds.getHeight()/2);
         panels[0]=upper.removeFromLeft(upper.getWidth()*3/5).reduced(4);
@@ -761,7 +810,7 @@ class App final : public JUCEApplication {
     std::unique_ptr<Window> window;
 public:
     const String getApplicationName() override { return "Analogue Room"; }
-    const String getApplicationVersion() override { return "0.2.0-dev"; }
+    const String getApplicationVersion() override { return "0.2.1-dev"; }
     void initialise(const String&) override { window=std::make_unique<Window>(); }
     void shutdown() override { window.reset(); }
 };
