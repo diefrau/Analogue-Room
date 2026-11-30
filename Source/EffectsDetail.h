@@ -24,6 +24,11 @@ inline constexpr std::array effectOrders{
 struct EffectRack {
     int order = 0;
     std::array<bool,3> bypassed{};
+    std::array<bool,3> installed{true,true,true};
+
+    bool isActive(std::size_t stage) const noexcept {
+        return installed[stage] && !bypassed[stage];
+    }
 };
 
 }

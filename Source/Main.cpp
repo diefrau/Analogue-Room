@@ -14,7 +14,7 @@ using namespace juce;
 namespace {
 const Colour chassis(0xff17191b), panel(0xff292d30), ivory(0xffede4d2), amber(0xffe1ad60);
 const Colour scopeRight(0xff79bdd2);
-constexpr int presetSchemaVersion = 6;
+constexpr int presetSchemaVersion = 7;
 struct Event { enum Type { down, up, bend, wheel, panic } type; int key; float value; };
 
 bool readBoundedNumber(const var& entry, double lo, double hi, double& value) {
@@ -233,6 +233,9 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         Array<var> bypassed;
         for (bool value : patch.effectRack.bypassed) bypassed.add(value);
         values.getDynamicObject()->setProperty("effectBypass",var(bypassed));
+        Array<var> installed;
+        for (bool value : patch.effectRack.installed) installed.add(value);
+        values.getDynamicObject()->setProperty("effectInstalled",var(installed));
 
         auto document=var(new DynamicObject);
         document.getDynamicObject()->setProperty("schemaVersion",presetSchemaVersion);
@@ -283,6 +286,17 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                 const auto& flag=bypassed->getReference(i);
                 if (!flag.isBool()) return Result::fail("Invalid effect bypass flag.");
                 rack.bypassed[std::size_t(i)]=bool(flag);
+            }
+        }
+        if (int(version)>=7) {
+            const auto setting=parameters.getProperty("effectInstalled",{});
+            const auto* installed=setting.getArray();
+            if (installed==nullptr || installed->size()!=int(rack.installed.size()))
+                return Result::fail("The preset must define three effect installation flags.");
+            for (int i=0;i<installed->size();++i) {
+                const auto& flag=installed->getReference(i);
+                if (!flag.isBool()) return Result::fail("Invalid effect installation flag.");
+                rack.installed[std::size_t(i)]=bool(flag);
             }
         }
 

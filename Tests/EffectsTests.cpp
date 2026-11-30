@@ -117,7 +117,8 @@ void checkRack() {
     room::EffectsDetail detail;
     detail.delayTimeMs=40;
     room::EffectRack rack;
-    rack.bypassed={true,true,true};
+    rack.installed={false,false,true};
+    rack.bypassed={false,false,true};
     effects.prepare(rate,1,1,1,detail,rack);
     for (int i=0;i<rate/4;++i) {
         const float dry=i%2==0 ? 0.25f : -0.25f;
@@ -125,7 +126,7 @@ void checkRack() {
         require(output[0]==dry && output[1]==-dry,"Bypassed rack altered dry output");
     }
     effects.clear();
-    rack.bypassed[1]=false;
+    rack.installed[1]=true;
     effects.setParameters(1,1,1,detail,rack);
     for (int i=0;i<1920;++i) effects.process({0,0});
     require(effects.process({0.5f,0})[0]==0.5f,"Other effects leaked through bypass");

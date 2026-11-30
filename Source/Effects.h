@@ -29,7 +29,7 @@ class Effects {
     void updateMixTargets() noexcept {
         const bool orderChanging=activeOrder!=requestedRack.order;
         for (std::size_t i=0;i<mixes.size();++i)
-            mixes[i].setTargetValue(orderChanging || requestedRack.bypassed[i] ? 0.0f : requestedMix[i]);
+            mixes[i].setTargetValue(orderChanging || !requestedRack.isActive(i) ? 0.0f : requestedMix[i]);
     }
 
     static Stereo tap(const std::vector<Stereo>& buffer, std::size_t write, double samples,
@@ -72,7 +72,7 @@ public:
         requestedMix={chorus,delay,room};
         for (std::size_t i=0;i<mixes.size();++i) {
             mixes[i].reset(rate,0.02);
-            mixes[i].setCurrentAndTargetValue(rack.bypassed[i] ? 0.0f : requestedMix[i]);
+            mixes[i].setCurrentAndTargetValue(rack.isActive(i) ? requestedMix[i] : 0.0f);
         }
         feedback.reset(rate,0.03);
         chorusRate.reset(rate,0.03);
