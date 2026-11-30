@@ -10,6 +10,7 @@ struct EffectsDetail {
     float delayFeedback = 0.32f;
     float reverbSize = 0.48f;
     float reverbDamping = 0.56f;
+    bool operator==(const EffectsDetail&) const = default;
 };
 
 enum class EffectStage { chorus, delay, reverb };
@@ -25,6 +26,7 @@ struct EffectRack {
     int order = 0;
     std::array<bool,3> bypassed{};
     std::array<bool,3> installed{true,true,true};
+    bool operator==(const EffectRack&) const = default;
 
     bool isActive(std::size_t stage) const noexcept {
         return installed[stage] && !bypassed[stage];

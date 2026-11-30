@@ -140,6 +140,8 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     room::AnalogVoice voice;
     room::Effects effects;
     room::Patch patch;
+    room::Patch savedPatch;
+    String presetName{"Init patch"};
     Queue<Event,512> fromKeys, fromMidi;
     Queue<room::Patch,128> patches;
     room::ScopeCapture scopeCapture;
@@ -175,7 +177,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         k.setWantsKeyboardFocus(false);
         dial->apply = std::move(apply);
         auto* d = dial.get();
-        k.onValueChange = [this,d] { d->apply(patch,d->knob.getValue()); patches.push(patch); };
+        k.onValueChange = [this,d] { d->apply(patch,d->knob.getValue()); publishEdit(); };
         dial->label.setText(name,dontSendNotification);
         dial->label.setJustificationType(Justification::centred);
         dial->label.setColour(Label::textColourId,ivory);
@@ -253,9 +255,9 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     Result readPreset(const File& file) {
         if (!file.existsAsFile() || file.getSize()>64*1024)
             return Result::fail("The preset is missing or larger than 64 KB.");
-        return readPresetText(file.loadFileAsString());
+        return readPresetText(file.loadFileAsString(),file.getFileNameWithoutExtension());
     }
-    Result readPresetText(const String& text) {
+    Result readPresetText(const String& text, const String& name) {
         var document;
         if (JSON::parse(text,document).failed() || !document.isObject())
             return Result::fail("The file does not contain a valid preset object.");
@@ -315,7 +317,23 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         }
 
         applyPreset(values,int(version)>=3 && bool(syncSetting),modulation,rack);
+        setPresetName(name);
         return Result::ok();
+    }
+    void publishEdit() {
+        patches.push(patch);
+        updatePresetTitle();
+    }
+    void setPresetName(const String& name) {
+        presetName=name;
+        savedPatch=patch;
+        updatePresetTitle();
+    }
+    void updatePresetTitle() {
+        if (auto* window=findParentComponentOfClass<DocumentWindow>()) {
+            const auto title="Analogue Room - "+presetName+(patch==savedPatch ? "" : " *");
+            if (window->getName()!=title) window->setName(title);
+        }
     }
     void applyPreset(const std::vector<double>& values, bool sync, const room::ModulationSettings& modulation,
                      const room::EffectRack& rack) {
@@ -365,11 +383,14 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                     for (const auto& dial : safe->dials)
                         defaults.push_back(dial->knob.getDoubleClickReturnValue());
                     safe->applyPreset(defaults,false,{},{});
+                    safe->setPresetName("Init patch");
                 } else if (isPositiveAndBelow(choice-firstFactory,FactoryPresets::namedResourceListSize)) {
                     int size=0;
                     const auto* data=FactoryPresets::getNamedResource(
                         FactoryPresets::namedResourceList[choice-firstFactory],size);
-                    const auto result=data!=nullptr ? safe->readPresetText(String::fromUTF8(data,size))
+                    const auto label=String::fromUTF8(FactoryPresets::originalFilenames[choice-firstFactory])
+                        .upToLastOccurrenceOf(".",false,false);
+                    const auto result=data!=nullptr ? safe->readPresetText(String::fromUTF8(data,size),label)
                                                     : Result::fail("Factory preset unavailable.");
                     if (result.failed()) {
                         safe->showPresetError("Load preset",result);
@@ -384,7 +405,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         presetMenu.setEnabled(false);
         savePreset.setEnabled(false);
         presetChooser=std::make_unique<FileChooser>(saving ? "Save preset" : "Load preset",
-            saving ? presetDirectory.getChildFile("Analogue Room.json") : presetDirectory,"*.json");
+            saving ? presetDirectory.getChildFile(presetName+".json") : presetDirectory,"*.json");
         const auto flags=FileBrowserComponent::canSelectFiles | (saving
             ? FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting
             : FileBrowserComponent::openMode);
@@ -400,6 +421,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                     safe->showPresetError(saving ? "Save preset" : "Load preset",result);
                     return;
                 }
+                if (saving) safe->setPresetName(file.getFileNameWithoutExtension());
             }
             safe->grabKeyboardFocusIfVisible();
         });
@@ -698,7 +720,8 @@ public:
         addChildComponent(effectRackPanel);
         effectRackPanel.onChange=[this](room::EffectRack settings) {
             patch.effectRack=settings;
-            patches.push(patch);
+            publishEdit();
+            grabKeyboardFocusIfVisible();
         };
         effectRackButton.setClickingTogglesState(true);
         effectRackButton.onClick=[this] { updateEffectsView(); };
@@ -707,7 +730,8 @@ public:
         addChildComponent(modulationPanel);
         modulationPanel.onChange=[this](auto settings) {
             patch.modulation=settings;
-            patches.push(patch);
+            publishEdit();
+            grabKeyboardFocusIfVisible();
         };
         modulationButton.setClickingTogglesState(true);
         modulationButton.onClick=[this] {
@@ -724,7 +748,7 @@ public:
         syncButton.setTooltip("Reset oscillator 2 each time oscillator 1 completes a cycle.");
         syncButton.onClick=[this] {
             patch.oscillatorSync=syncButton.getToggleState();
-            patches.push(patch);
+            publishEdit();
             grabKeyboardFocusIfVisible();
         };
         audioSettings.onClick=[this]{showAudioSettings();};
@@ -812,7 +836,7 @@ public:
 class App final : public JUCEApplication {
     class Window final : public DocumentWindow {
     public:
-        Window():DocumentWindow("Analogue Room",chassis,DocumentWindow::allButtons) {
+        Window():DocumentWindow("Analogue Room - Init patch",chassis,DocumentWindow::allButtons) {
             setUsingNativeTitleBar(true);
             setContentOwned(new Instrument,true);
             setResizable(true,false); setResizeLimits(830,640,1700,1200);

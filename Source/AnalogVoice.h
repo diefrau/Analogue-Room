@@ -7,17 +7,22 @@
 #include "EffectsDetail.h"
 
 namespace room {
-struct EnvelopeSettings { float attack, decay, sustain, release; };
+struct EnvelopeSettings {
+    float attack, decay, sustain, release;
+    bool operator==(const EnvelopeSettings&) const = default;
+};
 enum class ModSource { off, lfo, filterEnvelope, velocity, modWheel, count };
 enum class ModDestination { pitch, cutoff, spacing, fmDepth, count };
 struct ModBus {
     ModSource source = ModSource::off;
     ModDestination destination = ModDestination::pitch;
     float amount = 0;
+    bool operator==(const ModBus&) const = default;
 };
 struct ModulationSettings {
     float fmDepth = 0;
     std::array<ModBus, 2> buses{};
+    bool operator==(const ModulationSettings&) const = default;
 };
 struct Patch {
     std::array<float, 3> shape{0, 0.35f, 1}, level{0.75f, 0.32f, 0.22f};
@@ -32,6 +37,7 @@ struct Patch {
     ModulationSettings modulation;
     EnvelopeSettings amp{0.008f, 0.18f, 0.72f, 0.15f};
     EnvelopeSettings filter{0.006f, 0.22f, 0.24f, 0.15f};
+    bool operator==(const Patch&) const = default;
 };
 
 class Envelope {
