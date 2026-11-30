@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "parameters": {
+    "osc1Shape": 0.0,
+    "osc1Tune": 0,
+    "osc1Level": 0.76,
+    "osc2Shape": 0.06,
+    "osc2Tune": 0.09,
+    "osc2Level": 0.65,
+    "osc3Shape": 0.72,
+    "osc3Tune": -11.96,
+    "osc3Level": 0.2,
+    "cutoff": 1420,
+    "resonance": 0.23,
+    "contour": 1.55,
+    "noise": 0,
+    "ampA": 0.018,
+    "ampD": 0.27,
+    "ampS": 0.92,
+    "ampR": 0.19,
+    "filterA": 0.014,
+    "filterD": 0.34,
+    "filterS": 0.55,
+    "filterR": 0.2,
+    "glide": 0.17,
+    "lfoRate": 5.6,
+    "vibrato": 0.13,
+    "volume": 0.52
+  }
+}
