@@ -61,6 +61,7 @@ class TinePiano {
     }
 
 public:
+    static constexpr int auditionKeyOffset=256;
     void prepare(double sampleRate) {
         rate=sampleRate;
         attackStep=float(1/(0.0015*rate));
@@ -73,7 +74,7 @@ public:
         releaseMultiplier=float(std::exp(-1/(rate*std::lerp(0.105,0.025,double(settings.damping)))));
     }
     void noteOn(int key, float velocity) {
-        if (key<0 || key>=256) return;
+        if (key<0 || key>=auditionKeyOffset+128) return;
         auto target=std::find_if(voices.begin(),voices.end(),[key](const auto& voice) { return voice.key==key; });
         if (target==voices.end())
             target=std::find_if(voices.begin(),voices.end(),[](const auto& voice) { return voice.key<0; });
@@ -93,11 +94,11 @@ public:
         if (target->modes[1].sine!=0) target->modes[1].x=0.35*force*force;
         if (target->modes[2].sine!=0) target->modes[2].x=0.2*force*force*force;
     }
-    void noteOff(int key) {
+    void noteOff(int key, bool allowSustain=true) {
         for (auto& voice : voices)
             if (voice.key==key && voice.held) {
                 voice.held=false;
-                voice.sustained=sustain;
+                voice.sustained=allowSustain && sustain;
             }
     }
     void sustainPedal(bool down) {

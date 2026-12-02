@@ -6,6 +6,7 @@
 #include <numbers>
 #include "EffectsDetail.h"
 #include "TinePiano.h"
+#include "SuitcasePreamp.h"
 
 namespace room {
 struct EnvelopeSettings {
@@ -29,6 +30,7 @@ struct Patch {
     enum class Engine { analogue, tine };
     Engine engine=Engine::analogue;
     TineSettings tine;
+    SuitcaseSettings suitcase{.trimDb=-1.4,.enabled=false};
     std::array<float, 3> shape{0, 0.35f, 1}, level{0.75f, 0.32f, 0.22f};
     std::array<float, 3> semitones{0, 0.06f, -12};
     float noise = 0, cutoff = 1300, resonance = 0.24f, contour = 2, glide = 0;

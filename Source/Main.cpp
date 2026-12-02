@@ -14,9 +14,10 @@ using namespace juce;
 namespace {
 const Colour chassis(0xff17191b), panel(0xff292d30), ivory(0xffede4d2), amber(0xffe1ad60);
 const Colour scopeRight(0xff79bdd2);
-constexpr int presetSchemaVersion = 8;
+constexpr int presetSchemaVersion = 9;
 using Engine=room::Patch::Engine;
-struct Event { enum Type { down, up, bend, wheel, sustain, panic } type; int key; float value; };
+struct Event { enum Type { down, up, bend, wheel, sustain, audition, panic } type; int key; float value; };
+constexpr std::array auditionNotes{60,64,67};
 
 bool readBoundedNumber(const var& entry, double lo, double hi, double& value) {
     if (!(entry.isInt() || entry.isInt64() || entry.isDouble())) return false;
@@ -132,15 +133,20 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     TextButton effectDetailsButton{"Details"};
     TextButton effectRackButton{"Rack"};
     TextButton engineButton{"Tine EP"};
+    TextButton suitcaseView{"Suitcase"};
+    ToggleButton suitcaseOn{"Preamp"};
+    std::array<TextButton,3> auditionButtons;
+    Label auditionLabel;
     room::EffectRackPanel effectRackPanel;
     room::ModulationPanel modulationPanel;
     std::unique_ptr<FileChooser> presetChooser;
     File presetDirectory=File::getSpecialLocation(File::userDocumentsDirectory);
     Label status;
     std::vector<std::unique_ptr<Dial>> dials;
-    std::size_t masterDial=0, effectMixStart=0, effectDetailStart=0, tineDialStart=0;
+    std::size_t masterDial=0, effectMixStart=0, effectDetailStart=0, tineDialStart=0, suitcaseDialStart=0;
     room::AnalogVoice voice;
     room::TinePiano tinePiano;
+    room::SuitcasePreamp suitcase;
     room::Effects effects;
     room::Patch patch;
     room::Patch savedPatch;
@@ -159,6 +165,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     const String layout = "AWSEDFTGYHUJK";
     std::array<int,13> held{};
     int octave = 4;
+    int auditionSamples=0;
     float peak = 0;
     String audioError;
     std::array<Rectangle<int>,6> panels;
@@ -222,18 +229,25 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     void updateEngineView() {
         const bool tine=patch.engine==Engine::tine;
         const bool modulating=modulationButton.getToggleState();
+        const bool showPreamp=suitcaseView.getToggleState();
         engineButton.setButtonText(tine ? "Analogue" : "Tine EP");
         syncButton.setVisible(!tine);
         modulationButton.setVisible(!tine);
         modulationPanel.setVisible(!tine && modulating);
+        suitcaseView.setVisible(tine);
+        suitcaseView.setButtonText(showPreamp ? "Voicing" : "Suitcase");
+        suitcaseOn.setVisible(tine);
+        for (auto& button : auditionButtons) button.setVisible(tine);
+        auditionLabel.setVisible(tine);
         for (std::size_t i=0;i<masterDial;++i) {
             const bool visible=!tine && (i>=9 || !modulating);
             dials[i]->knob.setVisible(visible);
             dials[i]->label.setVisible(visible);
         }
         for (auto i=tineDialStart;i<dials.size();++i) {
-            dials[i]->knob.setVisible(tine);
-            dials[i]->label.setVisible(tine);
+            const bool visible=tine && (i>=suitcaseDialStart)==showPreamp;
+            dials[i]->knob.setVisible(visible);
+            dials[i]->label.setVisible(visible);
         }
         resized();
         repaint();
@@ -261,6 +275,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         for (bool value : patch.effectRack.installed) installed.add(value);
         values.getDynamicObject()->setProperty("effectInstalled",var(installed));
         values.getDynamicObject()->setProperty("engine",patch.engine==Engine::tine ? "tine" : "analogue");
+        values.getDynamicObject()->setProperty("suitcaseEnabled",patch.suitcase.enabled);
 
         auto document=var(new DynamicObject);
         document.getDynamicObject()->setProperty("schemaVersion",presetSchemaVersion);
@@ -296,6 +311,9 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                 return Result::fail("Invalid or missing instrument engine.");
             if (setting.toString()=="tine") engine=Engine::tine;
         }
+        const auto preampSetting=parameters.getProperty("suitcaseEnabled",{});
+        if (int(version)>=9 && !preampSetting.isBool())
+            return Result::fail("Invalid or missing Suitcase preamp switch.");
         auto syncSetting=parameters.getProperty("oscillatorSync",false);
         if (int(version)>=3 && (!parameters.hasProperty("oscillatorSync") || !syncSetting.isBool()))
             return Result::fail("Invalid or missing parameter: oscillatorSync");
@@ -346,7 +364,8 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             values.push_back(value);
         }
 
-        applyPreset(values,int(version)>=3 && bool(syncSetting),modulation,rack,engine);
+        applyPreset(values,int(version)>=3 && bool(syncSetting),modulation,rack,engine,
+                    int(version)>=9 && bool(preampSetting));
         setPresetName(name);
         return Result::ok();
     }
@@ -366,9 +385,10 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         }
     }
     void applyPreset(const std::vector<double>& values, bool sync, const room::ModulationSettings& modulation,
-                     const room::EffectRack& rack, Engine engine) {
+                     const room::EffectRack& rack, Engine engine, bool preampEnabled) {
         room::Patch updated;
         updated.engine=engine;
+        updated.suitcase.enabled=preampEnabled;
         updated.oscillatorSync=sync;
         updated.effectRack=rack;
         effectRackPanel.setSettings(rack);
@@ -386,6 +406,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             updateEngineView();
         }
         syncButton.setToggleState(patch.oscillatorSync,dontSendNotification);
+        suitcaseOn.setToggleState(patch.suitcase.enabled,dontSendNotification);
         patches.push(patch);
     }
     void showPresetError(const String& title, const Result& result) {
@@ -418,7 +439,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                     defaults.reserve(safe->dials.size());
                     for (const auto& dial : safe->dials)
                         defaults.push_back(dial->knob.getDoubleClickReturnValue());
-                    safe->applyPreset(defaults,false,{},{},safe->patch.engine);
+                    safe->applyPreset(defaults,false,{},{},safe->patch.engine,false);
                     safe->setPresetName("Init patch");
                 } else if (isPositiveAndBelow(choice-firstFactory,FactoryPresets::namedResourceListSize)) {
                     int size=0;
@@ -544,6 +565,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         synthPatch.volume=1.0f;
         voice.setPatch(synthPatch);
         tinePiano.setSettings(current.tine);
+        suitcase.setSettings(current.suitcase);
     }
     void audioDeviceAboutToStart(AudioIODevice* dev) override {
         fromKeys.clear();
@@ -556,6 +578,8 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         callbackOverruns=0;
         voice.prepare(rate);
         tinePiano.prepare(rate);
+        auditionSamples=0;
+        suitcase.prepare(rate,current.suitcase);
         updateVoicePatch();
         effects.prepare(rate,current.chorus,current.delay,current.reverb,current.effectsDetail,current.effectRack);
         scopeCapture.prepare(rate,++scopeGeneration);
@@ -569,6 +593,8 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     void silence() {
         voice.panic();
         tinePiano.panic();
+        auditionSamples=0;
+        suitcase.reset();
         effects.clear();
         scopeCapture.reset(++scopeGeneration);
     }
@@ -583,6 +609,14 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                 case Event::bend: tine ? tinePiano.pitchBend(e.value) : voice.pitchBend(e.value); break;
                 case Event::wheel: voice.modWheel(e.value); break;
                 case Event::sustain: if (tine) tinePiano.sustainPedal(e.value>0); break;
+                case Event::audition:
+                    if (tine) {
+                        suitcase.reset();
+                        for (int note : auditionNotes)
+                            tinePiano.noteOn(room::TinePiano::auditionKeyOffset+note,e.value);
+                        auditionSamples=jmax(1,roundToInt(0.85*sampleRate.load()));
+                    }
+                    break;
                 case Event::panic: silence(); break;
             }
         }
@@ -607,8 +641,9 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             if (out[c]) ++activeChannels;
         float level=0;
         for (int i=0;i<samples;++i) {
-            const float tine=current.engine==Engine::tine ? tinePiano.next() : 0.f;
-            const auto dry=current.engine==Engine::tine ? std::array{tine,tine} : voice.nextStereo();
+            if (auditionSamples>0 && --auditionSamples==0)
+                for (int note : auditionNotes) tinePiano.noteOff(room::TinePiano::auditionKeyOffset+note,false);
+            const auto dry=current.engine==Engine::tine ? suitcase.process(tinePiano.next()) : voice.nextStereo();
             const auto stereo=effects.process(dry);
             const float left=jlimit(-1.f,1.f,stereo[0]*current.volume);
             const float right=jlimit(-1.f,1.f,stereo[1]*current.volume);
@@ -765,9 +800,44 @@ public:
         addDial("tineBell","Bell",0,1,patch.tine.bell,1,[](auto& p,float v){p.tine.bell=v;},{},8);
         addDial("tinePickup","Pickup",0,1,patch.tine.pickup,1,[](auto& p,float v){p.tine.pickup=v;},{},8);
         addDial("tineDamping","Damping",0,1,patch.tine.damping,1,[](auto& p,float v){p.tine.damping=v;},{},8);
+        suitcaseDialStart=dials.size();
+        const auto addPreampDial=[this](String key, String label, double lo, double hi,
+                                        double room::SuitcaseSettings::*member, String unit = {}) {
+            addControl(key,label,lo,hi,patch.suitcase.*member,1,
+                [member](auto& value,double setting) { value.suitcase.*member=setting; },unit,9);
+        };
+        addPreampDial("suitcaseBassDb","Bass",-9,9,&room::SuitcaseSettings::bassDb," dB");
+        addPreampDial("suitcaseTrebleDb","Treble",-9,9,&room::SuitcaseSettings::trebleDb," dB");
+        addPreampDial("suitcaseTrimDb","Level trim",-12,6,&room::SuitcaseSettings::trimDb," dB");
+        addPreampDial("suitcaseRateHz","Tremolo rate",0.1,10,&room::SuitcaseSettings::rateHz," Hz");
+        addPreampDial("suitcaseDepth","Tremolo depth",0,1,&room::SuitcaseSettings::depth);
         for(Component* c:std::initializer_list<Component*>{&midiMenu,&refresh,&stop,&status,
                 &audioSettings,&presetMenu,&savePreset,&syncButton,&modulationButton,
-                &effectDetailsButton,&effectRackButton,&engineButton}) addAndMakeVisible(*c);
+                &effectDetailsButton,&effectRackButton,&engineButton,&suitcaseView,&suitcaseOn,&auditionLabel})
+            addAndMakeVisible(*c);
+        suitcaseView.setClickingTogglesState(true);
+        suitcaseView.onClick=[this] {
+            updateEngineView();
+            grabKeyboardFocusIfVisible();
+        };
+        suitcaseOn.setTooltip("Compare the dry piano with the Suitcase preamp.");
+        suitcaseOn.onClick=[this] {
+            patch.suitcase.enabled=suitcaseOn.getToggleState();
+            publishEdit();
+            grabKeyboardFocusIfVisible();
+        };
+        auditionLabel.setText("Audition C major",dontSendNotification);
+        constexpr std::array strikes{"Soft","Medium","Hard"};
+        constexpr std::array velocities{32,76,115};
+        for (std::size_t i=0;i<auditionButtons.size();++i) {
+            auto& button=auditionButtons[i];
+            button.setButtonText(strikes[i]);
+            button.onClick=[this,velocity=velocities[i]] {
+                fromKeys.push({Event::audition,0,velocity/127.f});
+                grabKeyboardFocusIfVisible();
+            };
+            addAndMakeVisible(button);
+        }
         engineButton.onClick=[this] {
             releaseKeys();
             patch.engine=patch.engine==Engine::analogue ? Engine::tine : Engine::analogue;
@@ -835,7 +905,8 @@ public:
         g.fillAll(chassis);
         g.setColour(ivory); g.setFont(24); g.drawText("ANALOGUE ROOM",22,13,275,36,Justification::centredLeft);
         const bool tine=patch.engine==Engine::tine;
-        const char* names[]={tine ? "Tine EP" : (modulationPanel.isVisible() ? "Modulation" : "Oscillator bank"),
+        const char* names[]={tine ? (suitcaseView.getToggleState() ? "Suitcase preamp" : "Tine EP")
+                                  : (modulationPanel.isVisible() ? "Modulation" : "Oscillator bank"),
             "Ladder filters & mixer","Envelopes","Performance","Effects","Output waveform"};
         for(int i=0;i<int(panels.size());++i) {
             auto b=panels[i];
@@ -885,10 +956,17 @@ public:
         syncButton.setBounds(panels[0].getRight()-118,panels[0].getY()+4,108,23);
         modulationButton.setBounds(panels[0].getRight()-220,panels[0].getY()+4,96,23);
         engineButton.setBounds(panels[0].getRight()-(tine ? 98 : 307),panels[0].getY()+4,80,23);
+        suitcaseView.setBounds(panels[0].getRight()-187,panels[0].getY()+4,80,23);
+        suitcaseOn.setBounds(panels[0].getRight()-277,panels[0].getY()+4,83,23);
+        auto auditionRow=panels[0].reduced(12,6).removeFromBottom(30);
+        auditionLabel.setBounds(auditionRow.removeFromLeft(132));
+        for (auto& button : auditionButtons)
+            button.setBounds(auditionRow.removeFromLeft(77).reduced(3,3));
         modulationPanel.setBounds(panels[0].reduced(10,6).withTrimmedTop(24));
         int index=0;
         auto arrange=[&](int group,int cols,int rows,int lastRowColumns=0) {
             auto box=panels[group].reduced(8); box.removeFromTop(22);
+            if (tine && group==0) box.removeFromBottom(36);
             for(int y=0;y<rows;++y) {
                 const int rowColumns=y==rows-1 && lastRowColumns>0 ? lastRowColumns : cols;
                 for(int x=0;x<rowColumns;++x) {
@@ -900,8 +978,13 @@ public:
             }
         };
         if (tine) {
-            index=int(tineDialStart);
-            arrange(0,3,1);
+            if (suitcaseView.getToggleState()) {
+                index=int(suitcaseDialStart);
+                arrange(0,3,2,2);
+            } else {
+                index=int(tineDialStart);
+                arrange(0,3,1);
+            }
             index=int(masterDial);
             arrange(3,1,1);
         } else {

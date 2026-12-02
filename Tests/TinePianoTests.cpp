@@ -47,6 +47,13 @@ void checkAtRate(int rate) {
     piano.sustainPedal(false);
     for (int i=0;i<rate*2;++i) piano.next();
     require(piano.next()==0,"The damper did not reach silence");
+    piano.sustainPedal(true);
+    const int preview=room::TinePiano::auditionKeyOffset+69;
+    piano.noteOn(preview,0.8f);
+    require(toneEnergy(piano,rate,440,rate/4)>0.03,"Audition note did not sound");
+    piano.noteOff(preview,false);
+    for (int i=0;i<rate*2;++i) piano.next();
+    require(piano.next()==0,"Pedal held an internal audition note");
 
     for (int key=36;key<64;++key) piano.noteOn(key,1);
     piano.pitchBend(2);
@@ -92,6 +99,9 @@ void checkPreamp(int rate) {
         rightAhead=std::max(rightAhead,frame[1]-frame[0]);
     }
     require(leftAhead>0.1f && rightAhead>0.1f,"Stereo tremolo did not alternate channels");
+    preamp.setSettings({1.25,-0.75,4,0.5,-1.4,false});
+    for (int i=0;i<rate/4;++i) preamp.process(0.25f);
+    require(preamp.process(0.25f)==std::array{0.25f,0.25f},"Live bypass did not restore dry output");
 }
 }
 
