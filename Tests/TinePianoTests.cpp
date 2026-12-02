@@ -56,11 +56,29 @@ void checkAtRate(int rate) {
     piano.panic();
     require(piano.next()==0,"Panic did not silence all voices");
 }
+
+void checkCleanSumming() {
+    room::TinePiano first, second, chord;
+    room::TineSettings settings;
+    settings.pickup=0;
+    for (auto* piano : {&first,&second,&chord}) {
+        piano->prepare(48000);
+        piano->setSettings(settings);
+    }
+    first.noteOn(57,0.8f);
+    second.noteOn(64,0.8f);
+    chord.noteOn(57,0.8f);
+    chord.noteOn(64,0.8f);
+    for (int i=0;i<12000;++i)
+        require(std::abs(chord.next()-first.next()-second.next())<0.00005f,
+                "The summing bus distorted a normal two-note chord");
+}
 }
 
 int main() {
     try {
         for (int rate : {44100,48000,96000}) checkAtRate(rate);
+        checkCleanSumming();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

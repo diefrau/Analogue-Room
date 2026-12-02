@@ -9,8 +9,8 @@
 namespace room {
 
 struct TineSettings {
-    float bell = 0.45f;
-    float pickup = 0.4f;
+    float bell = 0.32f;
+    float pickup = 0.18f;
     float damping = 0.5f;
     bool operator==(const TineSettings&) const = default;
 };
@@ -46,6 +46,7 @@ class TinePiano {
     bool sustain=false;
     std::uint64_t noteCounter=0;
     float attackStep=0, releaseMultiplier=0;
+    float dcPole=0, previousInput=0, previousOutput=0;
 
     void tune(Voice& voice) const {
         const auto frequency=440*std::exp2((voice.key%128-69+double(bend))/12);
@@ -63,6 +64,7 @@ public:
     void prepare(double sampleRate) {
         rate=sampleRate;
         attackStep=float(1/(0.0015*rate));
+        dcPole=float(std::exp(-2*std::numbers::pi*6/rate));
         panic();
         setSettings(settings);
     }
@@ -112,9 +114,11 @@ public:
         bend=0;
         sustain=false;
         noteCounter=0;
+        previousInput=previousOutput=0;
     }
     float next() {
         float output=0;
+        bool sounding=false;
         for (auto& voice : voices) {
             if (voice.key<0) continue;
             // A hammer strike still excites the tine when on/off arrive in one block.
@@ -131,13 +135,25 @@ public:
                 voice.key=-1;
                 continue;
             }
-            const auto motion=fundamental+(0.2f+settings.bell)*(overtone+strike);
+            sounding=true;
+            const auto motion=fundamental+(0.10f+0.90f*settings.bell)*overtone
+                                         +(0.05f+0.65f*settings.bell)*strike;
             const auto drive=settings.pickup*voice.strike;
-            // A soft, asymmetric pickup response adds bite at stronger strikes.
-            const auto pickup=motion/(1+drive*std::abs(motion))+0.38f*drive*motion*motion;
+            const auto pickup=motion/(1+0.20f*drive*std::abs(motion))+0.12f*drive*motion*motion;
             output+=voice.gate*pickup;
         }
-        return 0.78f*output/(1+std::abs(output));
+        if (!sounding) {
+            previousInput=previousOutput=0;
+            return 0;
+        }
+        // Remove pickup DC and keep the summing bus linear below its peak guard.
+        const float input=0.36f*output;
+        const float signal=input-previousInput+dcPole*previousOutput;
+        previousInput=input;
+        previousOutput=signal;
+        constexpr float knee=0.82f, headroom=0.16f;
+        const auto over=std::abs(signal)-knee;
+        return over<=0 ? signal : std::copysign(knee+over/(1+over/headroom),signal);
     }
 };
 
