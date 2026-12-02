@@ -75,3 +75,14 @@ python .\Tools\compare_calibration.py .\build\calibration\model --reference .\re
 ```
 
 보고서에는 지속 구간의 피치, RMS·피크, 어택 첫 40 ms와 릴리스 100–200 ms의 RMS, 기본음 대비 2–8차 배음이 포함됩니다. 레퍼런스가 있으면 모델 값에서 레퍼런스 값을 뺀 차이도 기록합니다. 레벨 차이에는 녹음 게인이 반영되므로 공진과 배음 변화는 기본음 대비 값도 함께 봅니다.
+
+## Tine EP / Suitcase 오프라인 비교
+
+Release 빌드 후 다음 명령으로 저음·중음·고음의 세 가지 MIDI 벨로시티를 비교합니다. 각 건식 WAV와 프리앰프 WAV는 동일한 연주에서 나옵니다. 프리앰프 출력은 건반을 누르고 있는 동안 좌우 평균 에너지가 건식 출력과 같아지도록 RMS를 맞춥니다.
+
+```powershell
+.\out\Release\TineCompareRender.exe .\build\tine-comparison\renders
+python -B .\Tools\compare_tine.py .\build\tine-comparison\renders --output .\build\tine-comparison\report.json
+```
+
+보고서에는 레벨 보정량, 타격·릴리스 RMS, 기본음 대비 배음과 좌우 레벨 변화폭이 나옵니다. 현재 Suitcase 모델은 클린 2밴드 EQ와 광학식 스테레오 트레몰로의 근사 모델이며 오프라인 렌더러에서 사용합니다. 실기 녹음으로 파라미터를 맞추는 작업은 후속 단계입니다.

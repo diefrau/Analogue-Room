@@ -1,4 +1,5 @@
 #include "../Source/TinePiano.h"
+#include "../Source/SuitcasePreamp.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -73,11 +74,33 @@ void checkCleanSumming() {
         require(std::abs(chord.next()-first.next()-second.next())<0.00005f,
                 "The summing bus distorted a normal two-note chord");
 }
+
+void checkPreamp(int rate) {
+    room::SuitcasePreamp preamp;
+    preamp.prepare(rate,{0,0,4,0});
+    for (int i=0;i<rate/10;++i) {
+        const float sample=i%2==0 ? 0.25f : -0.25f;
+        require(preamp.process(sample)==std::array{sample,sample},"Flat preamp changed the input");
+    }
+    preamp.prepare(rate,{0,0,4,0.5});
+    float leftAhead=0,rightAhead=0;
+    for (int i=0;i<rate;++i) {
+        const auto frame=preamp.process(0.25f);
+        require(frame[0]>=0.125f && frame[0]<=0.375f
+             && frame[1]>=0.125f && frame[1]<=0.375f,"Tremolo exceeded the gain range");
+        leftAhead=std::max(leftAhead,frame[0]-frame[1]);
+        rightAhead=std::max(rightAhead,frame[1]-frame[0]);
+    }
+    require(leftAhead>0.1f && rightAhead>0.1f,"Stereo tremolo did not alternate channels");
+}
 }
 
 int main() {
     try {
-        for (int rate : {44100,48000,96000}) checkAtRate(rate);
+        for (int rate : {44100,48000,96000}) {
+            checkAtRate(rate);
+            checkPreamp(rate);
+        }
         checkCleanSumming();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

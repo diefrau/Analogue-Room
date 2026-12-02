@@ -1,4 +1,5 @@
 #include "../Source/AnalogVoice.h"
+#include "WavWriter.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,26 +31,8 @@ constexpr std::array signals{
     TestSignal{"envelope",0.65f,4000,0,0,{0.075f,0.18f,0.55f,0.35f}}
 };
 
-void writeLittleEndian(std::ostream& out, std::uint32_t value, int bytes) {
-    for (int i=0;i<bytes;++i) out.put(static_cast<char>((value>>(8*i))&0xff));
-}
-
 void render(const std::filesystem::path& path, const TestSignal& signal) {
-    std::ofstream out(path,std::ios::binary);
-    out.exceptions(std::ios::badbit|std::ios::failbit);
-    constexpr auto dataBytes=totalFrames*channels*2;
-    out.write("RIFF",4);
-    writeLittleEndian(out,36+dataBytes,4);
-    out.write("WAVEfmt ",8);
-    writeLittleEndian(out,16,4);
-    writeLittleEndian(out,1,2);
-    writeLittleEndian(out,channels,2);
-    writeLittleEndian(out,sampleRate,4);
-    writeLittleEndian(out,sampleRate*channels*2,4);
-    writeLittleEndian(out,channels*2,2);
-    writeLittleEndian(out,16,2);
-    out.write("data",4);
-    writeLittleEndian(out,dataBytes,4);
+    room::tools::WavWriter out(path,totalFrames,channels,sampleRate);
 
     room::AnalogVoice voice;
     voice.prepare(sampleRate);
@@ -67,11 +50,7 @@ void render(const std::filesystem::path& path, const TestSignal& signal) {
     for (int i=0;i<totalFrames;++i) {
         if (i==noteOnFrame) voice.noteOn(note,1);
         if (i==noteOffFrame) voice.noteOff(note);
-        for (float sample : voice.nextStereo()) {
-            if (!std::isfinite(sample) || std::abs(sample)>1)
-                throw std::runtime_error("Non-finite or clipped output while rendering "+std::string(signal.name));
-            writeLittleEndian(out,static_cast<std::uint16_t>(std::lround(sample*32767)),2);
-        }
+        for (float sample : voice.nextStereo()) out.sample(sample);
     }
     out.close();
 }
