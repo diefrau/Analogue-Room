@@ -14,8 +14,9 @@ using namespace juce;
 namespace {
 const Colour chassis(0xff17191b), panel(0xff292d30), ivory(0xffede4d2), amber(0xffe1ad60);
 const Colour scopeRight(0xff79bdd2);
-constexpr int presetSchemaVersion = 7;
-struct Event { enum Type { down, up, bend, wheel, panic } type; int key; float value; };
+constexpr int presetSchemaVersion = 8;
+using Engine=room::Patch::Engine;
+struct Event { enum Type { down, up, bend, wheel, sustain, panic } type; int key; float value; };
 
 bool readBoundedNumber(const var& entry, double lo, double hi, double& value) {
     if (!(entry.isInt() || entry.isInt64() || entry.isDouble())) return false;
@@ -130,14 +131,16 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     TextButton modulationButton{"Modulation"};
     TextButton effectDetailsButton{"Details"};
     TextButton effectRackButton{"Rack"};
+    TextButton engineButton{"Tine EP"};
     room::EffectRackPanel effectRackPanel;
     room::ModulationPanel modulationPanel;
     std::unique_ptr<FileChooser> presetChooser;
     File presetDirectory=File::getSpecialLocation(File::userDocumentsDirectory);
     Label status;
     std::vector<std::unique_ptr<Dial>> dials;
-    std::size_t effectMixStart=0, effectDetailStart=0;
+    std::size_t masterDial=0, effectMixStart=0, effectDetailStart=0, tineDialStart=0;
     room::AnalogVoice voice;
+    room::TinePiano tinePiano;
     room::Effects effects;
     room::Patch patch;
     room::Patch savedPatch;
@@ -209,12 +212,31 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         effectDetailsButton.setButtonText(details ? "Mix" : "Details");
         effectDetailsButton.setVisible(!rackOpen);
         effectRackPanel.setVisible(rackOpen);
-        for (auto i=effectMixStart;i<dials.size();++i) {
+        for (auto i=effectMixStart;i<tineDialStart;++i) {
             const bool visible=!rackOpen && (i>=effectDetailStart)==details;
             dials[i]->knob.setVisible(visible);
             dials[i]->label.setVisible(visible);
         }
         grabKeyboardFocusIfVisible();
+    }
+    void updateEngineView() {
+        const bool tine=patch.engine==Engine::tine;
+        const bool modulating=modulationButton.getToggleState();
+        engineButton.setButtonText(tine ? "Analogue" : "Tine EP");
+        syncButton.setVisible(!tine);
+        modulationButton.setVisible(!tine);
+        modulationPanel.setVisible(!tine && modulating);
+        for (std::size_t i=0;i<masterDial;++i) {
+            const bool visible=!tine && (i>=9 || !modulating);
+            dials[i]->knob.setVisible(visible);
+            dials[i]->label.setVisible(visible);
+        }
+        for (auto i=tineDialStart;i<dials.size();++i) {
+            dials[i]->knob.setVisible(tine);
+            dials[i]->label.setVisible(tine);
+        }
+        resized();
+        repaint();
     }
     Result writePreset(const File& file) const {
         auto values=var(new DynamicObject);
@@ -238,6 +260,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         Array<var> installed;
         for (bool value : patch.effectRack.installed) installed.add(value);
         values.getDynamicObject()->setProperty("effectInstalled",var(installed));
+        values.getDynamicObject()->setProperty("engine",patch.engine==Engine::tine ? "tine" : "analogue");
 
         auto document=var(new DynamicObject);
         document.getDynamicObject()->setProperty("schemaVersion",presetSchemaVersion);
@@ -266,6 +289,13 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             return Result::fail("This preset version is unsupported.");
         auto parameters=document.getProperty("parameters",{});
         if (!parameters.isObject()) return Result::fail("The preset has no parameter object.");
+        auto engine=Engine::analogue;
+        if (int(version)>=8) {
+            const auto setting=parameters.getProperty("engine",{});
+            if (!setting.isString() || (setting.toString()!="tine" && setting.toString()!="analogue"))
+                return Result::fail("Invalid or missing instrument engine.");
+            if (setting.toString()=="tine") engine=Engine::tine;
+        }
         auto syncSetting=parameters.getProperty("oscillatorSync",false);
         if (int(version)>=3 && (!parameters.hasProperty("oscillatorSync") || !syncSetting.isBool()))
             return Result::fail("Invalid or missing parameter: oscillatorSync");
@@ -316,7 +346,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             values.push_back(value);
         }
 
-        applyPreset(values,int(version)>=3 && bool(syncSetting),modulation,rack);
+        applyPreset(values,int(version)>=3 && bool(syncSetting),modulation,rack,engine);
         setPresetName(name);
         return Result::ok();
     }
@@ -336,8 +366,9 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         }
     }
     void applyPreset(const std::vector<double>& values, bool sync, const room::ModulationSettings& modulation,
-                     const room::EffectRack& rack) {
+                     const room::EffectRack& rack, Engine engine) {
         room::Patch updated;
+        updated.engine=engine;
         updated.oscillatorSync=sync;
         updated.effectRack=rack;
         effectRackPanel.setSettings(rack);
@@ -348,7 +379,12 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             dial.knob.setValue(values[i],dontSendNotification);
             dial.apply(updated,dial.knob.getValue());
         }
+        const bool engineChanged=patch.engine!=updated.engine;
         patch=updated;
+        if (engineChanged) {
+            releaseKeys();
+            updateEngineView();
+        }
         syncButton.setToggleState(patch.oscillatorSync,dontSendNotification);
         patches.push(patch);
     }
@@ -382,7 +418,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
                     defaults.reserve(safe->dials.size());
                     for (const auto& dial : safe->dials)
                         defaults.push_back(dial->knob.getDoubleClickReturnValue());
-                    safe->applyPreset(defaults,false,{},{});
+                    safe->applyPreset(defaults,false,{},{},safe->patch.engine);
                     safe->setPresetName("Init patch");
                 } else if (isPositiveAndBelow(choice-firstFactory,FactoryPresets::namedResourceListSize)) {
                     int size=0;
@@ -499,6 +535,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         else if (m.isNoteOff()) fromMidi.push({Event::up,m.getNoteNumber()+128,0});
         else if (m.isPitchWheel()) fromMidi.push({Event::bend,0,(m.getPitchWheelValue()-8192)/4096.f});
         else if (m.isControllerOfType(1)) fromMidi.push({Event::wheel,0,m.getControllerValue()/127.f});
+        else if (m.isControllerOfType(64)) fromMidi.push({Event::sustain,0,m.getControllerValue()>=64 ? 1.f : 0.f});
         else if (m.isAllNotesOff() || m.isAllSoundOff()) fromMidi.push({Event::panic,0,0});
     }
     room::Patch current;
@@ -506,6 +543,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         auto synthPatch=current;
         synthPatch.volume=1.0f;
         voice.setPatch(synthPatch);
+        tinePiano.setSettings(current.tine);
     }
     void audioDeviceAboutToStart(AudioIODevice* dev) override {
         fromKeys.clear();
@@ -517,6 +555,7 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         peakCallbackMs=0;
         callbackOverruns=0;
         voice.prepare(rate);
+        tinePiano.prepare(rate);
         updateVoicePatch();
         effects.prepare(rate,current.chorus,current.delay,current.reverb,current.effectsDetail,current.effectRack);
         scopeCapture.prepare(rate,++scopeGeneration);
@@ -529,18 +568,21 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
     }
     void silence() {
         voice.panic();
+        tinePiano.panic();
         effects.clear();
         scopeCapture.reset(++scopeGeneration);
     }
     void consume(Queue<Event,512>& q) {
         if (q.overflow.exchange(false)) { q.clear(); silence(); }
         Event e{};
+        const bool tine=current.engine==Engine::tine;
         while(q.pop(e)) {
             switch(e.type) {
-                case Event::down: voice.noteOn(e.key,e.value); break;
-                case Event::up: voice.noteOff(e.key); break;
-                case Event::bend: voice.pitchBend(e.value); break;
+                case Event::down: tine ? tinePiano.noteOn(e.key,e.value) : voice.noteOn(e.key,e.value); break;
+                case Event::up: tine ? tinePiano.noteOff(e.key) : voice.noteOff(e.key); break;
+                case Event::bend: tine ? tinePiano.pitchBend(e.value) : voice.pitchBend(e.value); break;
                 case Event::wheel: voice.modWheel(e.value); break;
+                case Event::sustain: if (tine) tinePiano.sustainPedal(e.value>0); break;
                 case Event::panic: silence(); break;
             }
         }
@@ -550,9 +592,11 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
         const auto started=Time::getMillisecondCounterHiRes();
         ScopedNoDenormals guard;
         room::Patch updated;
+        const auto previousEngine=current.engine;
         bool changed=false;
         while (patches.pop(updated)) { current=updated; changed=true; }
         if (changed) {
+            if (current.engine!=previousEngine) silence();
             updateVoicePatch();
             effects.setParameters(current.chorus,current.delay,current.reverb,current.effectsDetail,current.effectRack);
         }
@@ -563,7 +607,9 @@ class Instrument final : public Component, private AudioIODeviceCallback, privat
             if (out[c]) ++activeChannels;
         float level=0;
         for (int i=0;i<samples;++i) {
-            const auto stereo=effects.process(voice.nextStereo());
+            const float tine=current.engine==Engine::tine ? tinePiano.next() : 0.f;
+            const auto dry=current.engine==Engine::tine ? std::array{tine,tine} : voice.nextStereo();
+            const auto stereo=effects.process(dry);
             const float left=jlimit(-1.f,1.f,stereo[0]*current.volume);
             const float right=jlimit(-1.f,1.f,stereo[1]*current.volume);
             const float mono=(left+right)*0.5f;
@@ -695,6 +741,7 @@ public:
         addDial("glide","Glide",0,1,patch.glide,.45f,[](auto& p,float v){p.glide=v;}," s");
         addDial("lfoRate","LFO rate",.1f,15,patch.lfoRate,.6f,[](auto& p,float v){p.lfoRate=v;}," Hz");
         addDial("vibrato","Vibrato",0,1,patch.vibrato,1,[](auto& p,float v){p.vibrato=v;}," st");
+        masterDial=dials.size();
         addDial("volume","Master",0,1,patch.volume,1,[](auto& p,float v){p.volume=v;});
         effectMixStart=dials.size();
         addDial("chorus","Chorus",0,1,patch.chorus,1,[](auto& p,float v){p.chorus=v;},{},2);
@@ -714,9 +761,20 @@ public:
         addDetail("chorusDepthMs","Chorus depth",0,9,&room::EffectsDetail::chorusDepthMs," ms");
         addDetail("delayFeedback","Delay feedback",0,0.85,&room::EffectsDetail::delayFeedback);
         addDetail("reverbDamping","Reverb damping",0,1,&room::EffectsDetail::reverbDamping);
+        tineDialStart=dials.size();
+        addDial("tineBell","Bell",0,1,patch.tine.bell,1,[](auto& p,float v){p.tine.bell=v;},{},8);
+        addDial("tinePickup","Pickup",0,1,patch.tine.pickup,1,[](auto& p,float v){p.tine.pickup=v;},{},8);
+        addDial("tineDamping","Damping",0,1,patch.tine.damping,1,[](auto& p,float v){p.tine.damping=v;},{},8);
         for(Component* c:std::initializer_list<Component*>{&midiMenu,&refresh,&stop,&status,
                 &audioSettings,&presetMenu,&savePreset,&syncButton,&modulationButton,
-                &effectDetailsButton,&effectRackButton}) addAndMakeVisible(*c);
+                &effectDetailsButton,&effectRackButton,&engineButton}) addAndMakeVisible(*c);
+        engineButton.onClick=[this] {
+            releaseKeys();
+            patch.engine=patch.engine==Engine::analogue ? Engine::tine : Engine::analogue;
+            updateEngineView();
+            publishEdit();
+            grabKeyboardFocusIfVisible();
+        };
         addChildComponent(effectRackPanel);
         effectRackPanel.onChange=[this](room::EffectRack settings) {
             patch.effectRack=settings;
@@ -761,6 +819,7 @@ public:
         audioError=devices.initialise(0,2,nullptr,true);
         devices.addAudioCallback(this);
         setSize(980,680);
+        updateEngineView();
         startTimerHz(24);
     }
     ~Instrument() override {
@@ -775,10 +834,12 @@ public:
     void paint(Graphics& g) override {
         g.fillAll(chassis);
         g.setColour(ivory); g.setFont(24); g.drawText("ANALOGUE ROOM",22,13,275,36,Justification::centredLeft);
-        const char* names[]={modulationPanel.isVisible() ? "Modulation" : "Oscillator bank",
+        const bool tine=patch.engine==Engine::tine;
+        const char* names[]={tine ? "Tine EP" : (modulationPanel.isVisible() ? "Modulation" : "Oscillator bank"),
             "Ladder filters & mixer","Envelopes","Performance","Effects","Output waveform"};
         for(int i=0;i<int(panels.size());++i) {
             auto b=panels[i];
+            if (b.isEmpty()) continue;
             g.setColour(panel); g.fillRoundedRectangle(b.toFloat(),7);
             g.setColour(amber); g.setFont(16);
             g.drawText(names[i],b.getX()+12,b.getY()+5,b.getWidth()-24,22,Justification::centredLeft);
@@ -804,17 +865,26 @@ public:
         savePreset.setBounds(getWidth()-235,getHeight()-42,84,28);
         auto upper=bounds.removeFromTop(bounds.getHeight()/2);
         panels[0]=upper.removeFromLeft(upper.getWidth()*3/5).reduced(4);
-        panels[1]=upper.reduced(4);
-        auto lowerLeft=bounds.removeFromLeft(bounds.getWidth()*3/5);
-        panels[5]=lowerLeft.removeFromBottom(104).reduced(4);
-        panels[2]=lowerLeft.reduced(4);
-        panels[3]=bounds.removeFromTop(bounds.getHeight()/2).reduced(4);
+        const bool tine=patch.engine==Engine::tine;
+        if (tine) {
+            panels[1]={};
+            panels[2]={};
+            panels[5]=upper.reduced(4);
+            panels[3]=bounds.removeFromLeft(bounds.getWidth()/3).reduced(4);
+        } else {
+            panels[1]=upper.reduced(4);
+            auto lowerLeft=bounds.removeFromLeft(bounds.getWidth()*3/5);
+            panels[5]=lowerLeft.removeFromBottom(104).reduced(4);
+            panels[2]=lowerLeft.reduced(4);
+            panels[3]=bounds.removeFromTop(bounds.getHeight()/2).reduced(4);
+        }
         panels[4]=bounds.reduced(4);
         effectRackButton.setBounds(panels[4].getRight()-88,panels[4].getY()+4,78,23);
         effectDetailsButton.setBounds(panels[4].getRight()-164,panels[4].getY()+4,69,23);
         effectRackPanel.setBounds(panels[4].reduced(8,3).withTrimmedTop(22));
         syncButton.setBounds(panels[0].getRight()-118,panels[0].getY()+4,108,23);
         modulationButton.setBounds(panels[0].getRight()-220,panels[0].getY()+4,96,23);
+        engineButton.setBounds(panels[0].getRight()-(tine ? 98 : 307),panels[0].getY()+4,80,23);
         modulationPanel.setBounds(panels[0].reduced(10,6).withTrimmedTop(24));
         int index=0;
         auto arrange=[&](int group,int cols,int rows,int lastRowColumns=0) {
@@ -829,7 +899,15 @@ public:
                 }
             }
         };
-        arrange(0,3,3); arrange(1,3,2,2); arrange(2,4,2); arrange(3,4,1); arrange(4,3,1);
+        if (tine) {
+            index=int(tineDialStart);
+            arrange(0,3,1);
+            index=int(masterDial);
+            arrange(3,1,1);
+        } else {
+            arrange(0,3,3); arrange(1,3,2,2); arrange(2,4,2); arrange(3,4,1);
+        }
+        arrange(4,3,1);
         arrange(4,3,2);
     }
 };
