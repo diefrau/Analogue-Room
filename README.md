@@ -1,6 +1,6 @@
 # ANALOGUE ROOM
 
-**[Windows x64용 Analogue Room 다운로드 (.exe)](https://github.com/diefrau/Analogue-Room/releases/download/v0.2.1/AnalogueRoom-Windows-x64.exe)**
+**[Windows x64용 Analogue Room 다운로드 (.exe)](https://github.com/diefrau/Analogue-Room/releases/download/v0.2.2/AnalogueRoom-Windows-x64.exe)**
 
 다운로드한 파일을 실행하면 됩니다. 설치 프로그램이나 DAW가 필요하지 않습니다. 비공개 저장소이므로 다운로드하려면 접근 권한이 있는 GitHub 계정으로 로그인해야 합니다.
 
@@ -13,10 +13,10 @@ Windows x64에서 실행하는 모노포닉 신디사이저의 v0.2 개발 빌�
 - **Audio...**에서 드라이버 유형, 출력 장치, 샘플레이트, 버퍼 크기를 선택할 수 있습니다. 앱을 다시 실행하면 Windows 기본 장치로 시작합니다.
 - **Audio diagnostics**에는 버퍼 주기, 드라이버가 보고하는 출력 지연, 앱의 평균·최대 오디오 처리 시간과 처리 예산 초과 횟수가 표시됩니다. 앱 처리 통계는 장치를 다시 열 때 초기화됩니다. 실제 건반 입력부터 스피커 출력까지의 지연은 루프백 측정이 필요합니다.
 - **Presets** 메뉴에서 내장 음색 **Flash Light**, **Lucky Man**, **I Feel Love**를 바로 선택할 수 있습니다. **Init patch**는 음색 설정을 시작 상태로 되돌립니다.
-- 최신 개발 소스는 창 제목에 현재 프리셋 이름을 표시합니다. 이름 옆의 **\***는 저장된 설정과 차이가 있음을 뜻하며, 저장하거나 원래 값으로 되돌리면 사라집니다.
+- 창 제목에 현재 프리셋 이름이 표시됩니다. 이름 옆의 **\***는 저장된 설정과 차이가 있음을 뜻하며, 저장하거나 원래 값으로 되돌리면 사라집니다.
 - **Save preset**으로 설정을 JSON 파일에 저장하고 **Presets → Load from file...**로 불러옵니다. v1 프리셋의 이펙트 양은 0이며, v1·v2 프리셋의 **Spacing**은 0, **OSC 2 Sync**는 꺼짐으로 적용됩니다. v1–v3 프리셋은 FM과 두 Mod Bus가 꺼진 상태로 불러옵니다.
 - **Effects**의 **Chorus**, **Delay**, **Reverb**로 이펙트 양을 조절합니다. **Details**에서 코러스 속도(0.05–5 Hz)와 깊이(0–9 ms), 딜레이 시간(40–1000 ms)과 피드백, 리버브 크기와 댐핑을 조절합니다. **Mix**를 누르면 이펙트 양으로 돌아갑니다. **Master**는 이펙트를 포함한 최종 출력 레벨을 조절합니다.
-- 최신 개발 소스의 **Effects → Rack**은 위에서 아래로 신호가 흐르는 3슬롯 랙입니다. 모듈 왼쪽을 드래그하거나 위·아래 버튼으로 순서를 바꿉니다. **Remove**로 슬롯을 비우고 **Add effect...**에서 코러스·딜레이·리버브 중 아직 장착하지 않은 모듈을 선택합니다. 종류별로 한 개씩 장착할 수 있습니다.
+- **Effects → Rack**은 위에서 아래로 신호가 흐르는 3슬롯 랙입니다. 모듈 왼쪽을 드래그하거나 위·아래 버튼으로 순서를 바꿉니다. **Remove**로 슬롯을 비우고 **Add effect...**에서 코러스·딜레이·리버브 중 아직 장착하지 않은 모듈을 선택합니다. 종류별로 한 개씩 장착할 수 있습니다.
 - **Bypass**는 모듈을 장착한 채 신호만 우회합니다. 순서, 빈 슬롯, 바이패스는 프리셋에 저장되며 v6 이전 형식에서는 기존 이펙터가 모두 장착된 상태로 열립니다.
 - 새 프리셋에는 이펙트 세부 설정도 저장됩니다. v1–v4 프리셋은 기존의 코러스 속도 0.33 Hz·깊이 3 ms, 딜레이 시간 280 ms·피드백 0.32, 리버브 크기 0.48·댐핑 0.56을 사용합니다.
 - v1–v5 프리셋의 랙은 Chorus → Delay → Reverb 순서로 열리며, 각 이펙트는 프리셋에 저장된 Mix 값을 사용합니다.
@@ -48,6 +48,8 @@ ctest --test-dir out -C Release --output-on-failure
 ```
 
 첫 구성 시 고정된 JUCE 커밋을 받습니다. JUCE 8.0.8이 이미 있다면 첫 명령 끝에 `-DJUCE_SOURCE_DIR="C:/path/to/JUCE"`를 추가합니다. 빌드 결과는 `out/AnalogueRoom_artefacts/Release`에 있습니다.
+
+GitHub Actions의 **Windows build**는 `main` 푸시와 PR에서 Release 빌드와 CTest를 실행하고, 통과한 Windows x64 실행 파일을 빌드 결과물로 첨부합니다.
 
 `Source/AnalogVoice.h`는 오디오 장치와 독립된 음원 엔진입니다. `Source/Main.cpp`는 JUCE 화면, 장치 및 입력 큐를 연결합니다. `Tests/VoiceTests.cpp`는 네 가지 샘플레이트에서 실제 생성 신호와 음표 처리를 검증합니다.
 

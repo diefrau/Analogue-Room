@@ -848,7 +848,7 @@ class App final : public JUCEApplication {
     std::unique_ptr<Window> window;
 public:
     const String getApplicationName() override { return "Analogue Room"; }
-    const String getApplicationVersion() override { return "0.2.1-dev"; }
+    const String getApplicationVersion() override { return "0.2.2-dev"; }
     void initialise(const String&) override { window=std::make_unique<Window>(); }
     void shutdown() override { window.reset(); }
 };

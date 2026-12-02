@@ -1,0 +1,34 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B out -G "Visual Studio 17 2022" -A x64
+      - name: Build Release
+        run: cmake --build out --config Release --parallel
+      - name: Run tests
+        run: ctest --test-dir out -C Release --output-on-failure
+      - name: Stage standalone executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item -LiteralPath 'out/AnalogueRoom_artefacts/Release/Analogue Room.exe' -Destination 'dist/AnalogueRoom-Windows-x64.exe'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnalogueRoom-Windows-x64
+          path: dist/AnalogueRoom-Windows-x64.exe
+          if-no-files-found: error
