@@ -2,11 +2,29 @@
 
 import argparse
 import json
+import math
 import sys
 import wave
 from pathlib import Path
 
-from compare_calibration import decibels, measure, read_pcm, rms, subtract
+from compare_calibration import decibels, measure, read_pcm, rms, subtract, tone_power
+
+
+def measure_tine(samples, rate, nominal, hold):
+    result = measure(samples, rate, nominal, hold)
+    pitch = result["pitchHz"] or nominal
+    for name, start_ms, end_ms in (("attackModesDb", 0, 40), ("heldModesDb", 160, 240)):
+        section = samples[round(rate * start_ms / 1000):round(rate * end_ms / 1000)]
+        windowed = [
+            sample * (0.5 - 0.5 * math.cos(math.tau * i / (len(section) - 1)))
+            for i, sample in enumerate(section)
+        ]
+        fundamental = tone_power(windowed, pitch, rate)
+        result[name] = {}
+        for label, ratio in (("2.74x", 2.74), ("6.90x", 6.9)):
+            power = tone_power(windowed, pitch * ratio, rate) if pitch * ratio < rate / 2 else 0
+            result[name][label] = decibels(math.sqrt(power / fundamental)) if fundamental and power else None
+    return result
 
 
 def analyze(directory):
@@ -25,8 +43,8 @@ def analyze(directory):
         if dry_rate != wet_rate or len(dry) != 2 or len(wet) != 2:
             raise ValueError(f"{name}: expected stereo pairs at the same sample rate")
         nominal = 440 * 2 ** ((pair["note"] - 69) / 12)
-        dry_metrics = measure(dry[0], dry_rate, nominal, hold)
-        wet_metrics = {label: measure(channel, wet_rate, nominal, hold) for label, channel in zip(("L", "R"), wet)}
+        dry_metrics = measure_tine(dry[0], dry_rate, nominal, hold)
+        wet_metrics = {label: measure_tine(channel, wet_rate, nominal, hold) for label, channel in zip(("L", "R"), wet)}
         count = round(dry_rate * hold / 1000)
         wet_rms = (sum(rms(channel[:count]) ** 2 for channel in wet) / 2) ** 0.5
         dry_rms = rms(dry[0][:count])
@@ -47,13 +65,26 @@ def analyze(directory):
     return {"sampleRate": manifest["sampleRate"], "preamp": manifest["preamp"], "pairs": pairs}
 
 
+def compare_baseline(report, baseline):
+    previous = {(pair["note"], pair["velocity"]): pair for pair in baseline["pairs"]}
+    if len(previous) != len(report["pairs"]):
+        raise ValueError("Baseline and current renders have different strike grids")
+    for pair in report["pairs"]:
+        prior = previous[(pair["note"], pair["velocity"])]
+        pair["dryMinusBaseline"] = subtract(pair["dry"], prior["dry"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--baseline", type=Path, help="Previous render directory for comparing dry voicing")
     parser.add_argument("--output", type=Path, help="Write JSON to this new file instead of stdout")
     args = parser.parse_args()
     try:
-        report = json.dumps(analyze(args.directory), indent=2, allow_nan=False) + "\n"
+        data = analyze(args.directory)
+        if args.baseline:
+            compare_baseline(data, analyze(args.baseline))
+        report = json.dumps(data, indent=2, allow_nan=False) + "\n"
         if args.output:
             with args.output.open("x", encoding="utf-8") as target:
                 target.write(report)

@@ -88,3 +88,5 @@ python -B .\Tools\compare_tine.py .\build\tine-comparison\renders --output .\bui
 ```
 
 보고서에는 레벨 보정량, 타격·릴리스 RMS, 기본음 대비 배음과 좌우 레벨 변화폭이 나옵니다. 오프라인 렌더러와 앱은 동일한 클린 2밴드 EQ와 광학식 스테레오 트레몰로 근사 모델을 사용합니다. 실기 녹음으로 파라미터를 맞추는 작업은 후속 단계입니다.
+
+Tine EP는 음역과 벨로시티에 따라 해머 접촉 시간과 모드별 감쇠를 바꿉니다. 비교 보고서의 `attackModesDb`와 `heldModesDb`는 기본음의 2.74배·6.90배에 해당하는 진동 모드의 상대 레벨입니다. 이전 렌더 폴더를 `--baseline`으로 넘기면 건식 음색의 전후 차이가 `dryMinusBaseline`에 기록됩니다.

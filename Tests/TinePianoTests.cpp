@@ -82,6 +82,36 @@ void checkCleanSumming() {
                 "The summing bus distorted a normal two-note chord");
 }
 
+void checkStrikeVoicing(int rate) {
+    const auto modalRatio=[rate](int key,float velocity,int startMs,int endMs) {
+        room::TinePiano piano;
+        piano.prepare(rate);
+        piano.noteOn(key,velocity);
+        const auto pitch=440*std::exp2((key-69)/12.0);
+        const int start=rate*startMs/1000, end=rate*endMs/1000;
+        double baseSin=0,baseCos=0,bellSin=0,bellCos=0;
+        for (int i=0;i<end;++i) {
+            const auto sample=piano.next();
+            if (i<start) continue;
+            const auto window=0.5-0.5*std::cos(2*std::numbers::pi*(i-start)/(end-start-1));
+            const auto phase=2*std::numbers::pi*pitch*i/rate;
+            baseSin+=sample*window*std::sin(phase);
+            baseCos+=sample*window*std::cos(phase);
+            bellSin+=sample*window*std::sin(phase*room::TinePiano::modeRatios[2]);
+            bellCos+=sample*window*std::cos(phase*room::TinePiano::modeRatios[2]);
+        }
+        return std::hypot(bellSin,bellCos)/std::hypot(baseSin,baseCos);
+    };
+    for (int key : {45,57,69}) {
+        const auto soft=modalRatio(key,32.f/127,0,40);
+        const auto medium=modalRatio(key,76.f/127,0,40);
+        const auto hard=modalRatio(key,115.f/127,0,40);
+        require(soft<medium && medium<hard,"Hammer brightness did not track velocity");
+        require(hard>2*modalRatio(key,115.f/127,160,240),"Strike mode did not decay after the attack");
+        require(hard<0.1,"Hard strike mode dominated the fundamental");
+    }
+}
+
 void checkPreamp(int rate) {
     room::SuitcasePreamp preamp;
     preamp.prepare(rate,{0,0,4,0});
@@ -110,6 +140,7 @@ int main() {
         for (int rate : {44100,48000,96000}) {
             checkAtRate(rate);
             checkPreamp(rate);
+            checkStrikeVoicing(rate);
         }
         checkCleanSumming();
     } catch (const std::exception& error) {
